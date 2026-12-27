@@ -1,0 +1,35 @@
+# Once a week, list newer versions of the pinned tools in one issue. Closes it when all are current.
+name: Updates
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare pins with upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Toolchain updates available"
+          code=0
+          python3 scripts/updates.py > report.md || code=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          case "$code" in
+            0) [ -z "$issue" ] || gh issue close "$issue" --comment "All tools are current." ;;
+            1) if [ -n "$issue" ]; then gh issue edit "$issue" --body-file report.md
+               else gh issue create --title "$title" --body-file report.md; fi ;;
+            *) exit "$code" ;;
+          esac

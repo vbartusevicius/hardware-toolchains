@@ -1,0 +1,4 @@
+ignored:
+  - DL3008 # package versions are fixed by DEBIAN_SNAPSHOT
+  - DL3015 # recommends are switched off in /etc/apt/apt.conf.d/99toolchain
+  - SC2016 # the PATH line is meant to be expanded by the login shell

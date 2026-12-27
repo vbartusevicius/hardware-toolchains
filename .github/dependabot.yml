@@ -1,0 +1,13 @@
+# Only the workflow actions. The base image, Debian snapshot and KiCad must move together,
+# and Python locks need scripts/lock.sh, so scripts/updates.py watches those.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
