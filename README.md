@@ -15,15 +15,15 @@ All images run natively on Intel/AMD (`linux/amd64`) and Apple Silicon or other 
 ```yaml
 services:
   eda:
-    image: valentas/hardware-eda:1.0.0@sha256:<digest>
+    image: valentas/hardware-eda:2026.12.27.2100@sha256:<digest>
     volumes: [".:/work"]
 
   cad:
-    image: valentas/hardware-cad:1.0.0@sha256:<digest>
+    image: valentas/hardware-cad:2026.12.27.2100@sha256:<digest>
     volumes: [".:/work"]
 
   firmware:
-    image: valentas/hardware-firmware:1.0.0@sha256:<digest>
+    image: valentas/hardware-firmware:2026.12.27.2100@sha256:<digest>
     volumes: [".:/work", "platformio:/opt/platformio"]
 
   lint: # the official image is enough for Python linting
@@ -39,7 +39,7 @@ volumes:
 docker compose run --rm -T eda "python3 -m pytest -q hardware/tests"
 ```
 
-Pin the version **and** the digest. The publish job prints the exact line for each image.
+Pin the tag **and** the digest. The publish job prints the exact line for each image.
 
 What every image guarantees:
 
@@ -52,13 +52,10 @@ What every image guarantees:
 
 | Tag | Meaning |
 | --- | --- |
-| `1.0.0` | One release. Use this. Never move a published git tag; release a new patch version instead. |
-| `1.0`, `1`, `latest` | Newest release of that line; moves |
-| `edge` | Newest commit on `main`; moves |
+| `2026.12.27.2100` | One build: year, month, day, hour and minute in UTC. It never moves. Use this. |
+| `latest` | The newest build; moves |
 
-- **Patch:** fixes that do not change a tool's version.
-- **Minor:** newer tools; projects should run their tests.
-- **Major:** a project has to change something, such as a path or a new KiCad major version.
+All three images of one build have the same tag. The image label `org.opencontainers.image.revision` names the commit it was built from.
 
 ## Build and test locally
 
@@ -86,11 +83,7 @@ Before releasing newer tools, run the test suites of the projects with the local
 
 ## Releasing
 
-Pushing to `main` publishes `edge`. To publish a version:
-
-```bash
-git tag -a v1.0.0 -m "v1.0.0" && git push origin v1.0.0
-```
+Every merge to `main` builds, tests and publishes all three images. Pull requests are built and tested, not published. To rebuild without a change, run the Images workflow by hand on `main`.
 
 Images are published only after all of them passed their tests on both architectures. Each comes with a software bill of materials and build provenance.
 
@@ -99,3 +92,7 @@ The repository needs two secrets: `DOCKERHUB_USERNAME`, and `DOCKERHUB_TOKEN`, a
 ## What does not belong here
 
 Tools that one project uses stay in that project: the ARM compiler in CellBridge, the KNX product and lab images, and the FPGA, app and router-comparison images in Open Live Sonar.
+
+## License
+
+[MIT](LICENSE) for the files in this repository. The tools inside the images keep their own licenses.

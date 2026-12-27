@@ -2,6 +2,8 @@
 // docker buildx bake eda        build one
 variable "NAMESPACE" { default = "valentas" }
 variable "TAG" { default = "dev" }
+variable "VERSION" { default = "dev" }
+variable "REVISION" { default = "" }
 
 group "default" { targets = ["eda", "cad", "firmware"] }
 
@@ -9,6 +11,9 @@ target "_image" {
   context = "."
   labels = {
     "org.opencontainers.image.source" = "https://github.com/vbartusevicius/hardware-toolchains"
+    "org.opencontainers.image.licenses" = "MIT"
+    "org.opencontainers.image.version"  = VERSION
+    "org.opencontainers.image.revision" = REVISION
   }
 }
 

@@ -1,7 +1,7 @@
 # Build every image on native amd64 and arm64 runners, test it, then publish to Docker Hub.
-#   pull request   build and test only
-#   main           publish :edge
-#   tag v1.2.3     publish :1.2.3, :1.2, :1 and :latest
+#   pull request     build and test only
+#   merge to main    publish :yyyy.mm.dd.hhmm (UTC) and :latest
+#   run by hand      on main: same as a merge; on another branch: build and test only
 # Nothing is published unless all images pass on both architectures.
 # Needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (read and write).
 name: Images
@@ -9,7 +9,6 @@ name: Images
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
   pull_request:
   workflow_dispatch:
 
@@ -22,13 +21,19 @@ concurrency:
 
 env:
   NAMESPACE: valentas
-  PUBLISH: ${{ github.event_name == 'push' }}
+  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
+  REVISION: ${{ github.sha }}
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Choose one version for all images
+        id: version
+        run: echo "version=$(date -u +%Y.%m.%d.%H%M)" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -46,6 +51,8 @@ jobs:
     needs: lint
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.lint.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -112,8 +119,8 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.image }}
-    needs: build
-    if: github.event_name == 'push'
+    needs: [lint, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -130,30 +137,20 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Choose tags
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.NAMESPACE }}/hardware-${{ matrix.image }}
-          tags: |
-            type=edge,branch=main
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
       - name: Join both architectures under the tags
         env:
           REPOSITORY: ${{ env.NAMESPACE }}/hardware-${{ matrix.image }}
-          TAGS: ${{ steps.meta.outputs.tags }}
+          VERSION: ${{ needs.lint.outputs.version }}
         run: |
-          mapfile -t tags <<< "$TAGS"
-          docker buildx imagetools create "${tags[@]/#/--tag=}" \
+          image="$REPOSITORY:$VERSION"
+          docker buildx imagetools create --tag "$image" --tag "$REPOSITORY:latest" \
             "$REPOSITORY@$(cat digests/amd64)" "$REPOSITORY@$(cat digests/arm64)"
-          docker buildx imagetools inspect "${tags[0]}" | tee inspect.txt
+          docker buildx imagetools inspect "$image" | tee inspect.txt
           grep -q linux/amd64 inspect.txt && grep -q linux/arm64 inspect.txt
           {
-            echo "### ${tags[0]}"
+            echo "### $image"
             echo "Pin in compose.yaml:"
             echo '```yaml'
-            echo "image: ${tags[0]}@$(docker buildx imagetools inspect "${tags[0]}" --format '{{.Manifest.Digest}}')"
+            echo "image: $image@$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

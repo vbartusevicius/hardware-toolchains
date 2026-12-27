@@ -6,6 +6,6 @@ Read `README.md` first; it explains the images, tags and update steps.
 - Everything is pinned: the base image by digest, Debian by snapshot, Python by hashed lock files, downloads by SHA-256, workflow actions by commit. Never add an unpinned download.
 - `requirements/*.txt` are generated. Edit `*.in` and run `scripts/lock.sh`.
 - A tool that projects rely on needs a test in `tests/` that uses it for real work, not only `--version`.
-- `/work`, `/home/tool`, `/opt/venv`, `/opt/platformio`, the `bash -c` entrypoint and the `gateway_fp` library are used by projects. Changing one is a major version.
+- `/work`, `/home/tool`, `/opt/venv`, `/opt/platformio`, the `bash -c` entrypoint and the `gateway_fp` library are used by projects. Changing one breaks them: say so in the commit message and plan the change in each project.
 - Run before pushing: `docker buildx bake`, then `tests/run.sh <image> valentas/hardware-<image>:dev` for each image, on the changed images at least.
-- Pushing to `main` publishes `edge`; pushing a `v*` tag publishes a release. Do neither without the owner's approval.
+- Every push to `main` publishes images to Docker Hub. Work on a branch, and merge only with the owner's approval.
