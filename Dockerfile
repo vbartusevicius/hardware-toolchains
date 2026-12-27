@@ -42,6 +42,7 @@ ENTRYPOINT ["/bin/bash", "-c"]
 
 # ---- fastroute: release binary checked against its published SHA-256 -------------
 FROM base AS fastroute
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG TARGETARCH
 ARG FASTROUTE_VERSION=0.2.0
 ARG FASTROUTE_SHA256_AMD64=12b19baa7d255c9583392e2ee8a44f17e240668c6069948c91b9a507d6328745
