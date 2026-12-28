@@ -139,6 +139,18 @@ class Eda(unittest.TestCase):
                 self.assertTrue(0 < y < 12, f"{name}: {ref} in the reserved area")
                 self.assertTrue(0 < x < 18 if ref in ("R2", "R3") else 22 < x < 40, f"{name}: {ref} left its domain")
 
+    def test_place_board_survives_some_illegal_placements(self):
+        from importlib.machinery import SourceFileLoader
+        tool = SourceFileLoader("place_board", "/usr/local/bin/place-board").load_module()
+        self.assertEqual(tool.usable({"judge": [10, 1, 6], "illegal": [1, 3]}), ["s10.kicad_pcb", "s6.kicad_pcb"])
+        with self.assertRaisesRegex(SystemExit, "C4"):
+            tool.usable({"judge": [], "illegal": [1], "illegal_why": {"1": {"C4": "body_contained vs U3"}}})
+        script = self.dir / "exit4.py"
+        script.write_text("print('partly'); raise SystemExit(4)")
+        self.assertIn("partly", tool.krt(str(script), ok=(0, 4)))
+        with self.assertRaises(SystemExit):
+            tool.krt(str(script))
+
     def test_ortools_solves(self):  # still used by the projects' own placers
         from ortools.sat.python import cp_model
         m = cp_model.CpModel()

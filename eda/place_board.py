@@ -116,19 +116,28 @@ def groups(parts: list[dict], footprints: dict[str, pcbnew.FOOTPRINT]) -> list[d
              "role": "core", "why": "circuit block"} for name, refs in blocks.items()]
 
 
-def krt(script: str, *args: object) -> str:
+def krt(script: str, *args: object, ok: tuple[int, ...] = (0,)) -> str:
     env = os.environ | {"PYTHONPATH": str(KRT / "rust_router")}
     p = subprocess.run([sys.executable, str(KRT / script), *map(str, args)], env=env, cwd=KRT, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-    if p.returncode:
+    if p.returncode not in ok:
         raise SystemExit(f"{Path(script).name} failed (exit {p.returncode}):\n{p.stdout[-3000:]}")
     return p.stdout
 
 
+def usable(judge: dict) -> list[str]:
+    """The candidates KiCadRoutingTools named, without any that break a rule."""
+    named = [n if isinstance(n, int) else n["seed"] for n in judge["judge"]]
+    names = [f"s{n}.kicad_pcb" for n in named if n not in judge.get("illegal", [])]
+    if not names:
+        raise SystemExit(f"no placement keeps all rules: {json.dumps(judge.get('illegal_why', {}))[:2000]}")
+    return names
+
+
 def place(board_path: Path, out: Path, plan: dict, parts: list[dict], seeds: int, keep: int, moves: int) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("s*.kicad_pcb"):
-        old.unlink()
+    for old in [*out.glob("s*.kicad_pcb"), out / "judge.json", out / "candidates.json"]:
+        old.unlink(missing_ok=True)
     board = pcbnew.LoadBoard(str(board_path))
     for item in [*board.GetTracks(), *(z for z in board.Zones() if not z.GetIsRuleArea())]:
         board.RemoveNative(item)
@@ -153,10 +162,9 @@ def place(board_path: Path, out: Path, plan: dict, parts: list[dict], seeds: int
     log = krt("py_placer/place_simple.py", start, out / "s{seed}.kicad_pcb", "--groups", out / "groups.json",
               "--intent", intent_path, "--json", out / "s{seed}.json", "--scattered", scattered,
               "--clustered", seeds - scattered, "--judge", keep, "--moves", moves,
-              "--jobs", min(4, os.cpu_count() or 1))
+              "--jobs", min(4, os.cpu_count() or 1), ok=(0, 4))  # 4: some placements break a rule, the others are fine
     (out / "place.log").write_text(log)
-    named = json.loads((out / "judge.json").read_text())["judge"]
-    return [f"s{n if isinstance(n, int) else n['seed']}.kicad_pcb" for n in named]
+    return usable(json.loads((out / "judge.json").read_text()))
 
 
 def apply(candidate: Path, board_path: Path) -> None:
