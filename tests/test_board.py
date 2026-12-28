@@ -218,6 +218,14 @@ class Board(unittest.TestCase):
         ):
             self.assertEqual(same_maker(ours, theirs), same, f"{ours} / {theirs}")
 
+    def test_one_standard_only_part_rules_out_economic_assembly(self):
+        from boardkit.jlc_parts import Check, assembly_tier
+
+        economic = Check("R1", "C17414", "R_0805")
+        led = Check("D6", "C52941386", "LED", standard_only=True)
+        self.assertEqual(assembly_tier([economic]), "")
+        self.assertIn("D6 C52941386", assembly_tier([economic, led]))
+
     def test_a_dropped_connection_is_retried(self):
         import urllib.error
         from unittest import mock

@@ -253,6 +253,8 @@ def main(boards=()):
                 "(confirm these in JLCPCB's placement preview)",
                 flush=True,
             )
+        if tier := jlc_parts.assembly_tier(board_checks[board]):
+            print(f"{board}: {tier}", flush=True)
         for c in board_checks[board]:
             print("\n".join(f"  {c.ref}: NOT CHECKED: {note}" for note in c.notes), end="\n" if c.notes else "")
     if not failed and set(PANEL_BOARDS) <= set(boards):

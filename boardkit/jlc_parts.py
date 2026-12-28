@@ -36,6 +36,7 @@ from boardkit import project
 
 REPO = project.REPO
 CACHE = REPO / "hardware/build/jlc"
+STANDARD_ONLY = 2  # JLCPCB's componentProductType; 0 is "Economic and Standard"
 EASYEDA_UNIT_MM = 0.254
 ORDER_BOARDS = 5
 JLC_URL = "https://cart.jlcpcb.com/shoppingCart/smtGood/getComponentDetail?componentCode={}"
@@ -325,6 +326,7 @@ class Check:
     placement: Placement | None = None
     stock: int | None = None
     library: str = ""
+    standard_only: bool = False  # JLCPCB places it only in Standard, not Economic assembly
     problems: list = field(default_factory=list)
     notes: list = field(default_factory=list)  # accepted by the project, but not verified
 
@@ -390,7 +392,9 @@ def snapshot(*, cached=False):
                 "componentSpecificationEn",
                 "dataManualUrl",
                 "componentLibraryType",
+                "componentProductType",
             )
+            if key in record
         }
         data["record"]["attributes"] = [
             a
@@ -513,6 +517,7 @@ def check_board(pcb, parts, *, live=False):
             check.problems += value_problems(part, record)
             if not same_maker(part.get("mfr", ""), record.get("componentBrandEn", "")):
                 check.notes.append(f"{key} is made by {record['componentBrandEn']}, the circuit names {part['mfr']}")
+        check.standard_only = part["assembly"] == "jlc" and record.get("componentProductType") == STANDARD_ONLY
         if data.get("has_board_cutout") and not has_opening(fp):
             check.problems.append(f"{key} needs a board cut-out, which our footprint lacks: its leads end above a flat board")
         if live and part["assembly"] == "jlc":
@@ -570,13 +575,22 @@ def stock(boards=ORDER_BOARDS):
     return short
 
 
+def assembly_tier(checks):
+    """The JLCPCB assembly service a board needs: one "Standard Only" part rules out Economic."""
+    forcing = [f"{c.ref} {c.lcsc}" for c in checks if c.standard_only]
+    return f"needs JLCPCB Standard assembly, Economic refuses {', '.join(forcing)}" if forcing else ""
+
+
 def check_stored(boards):
     """Print every part of the stored boards against the committed reference; True when all are right."""
     import pcbnew
 
     good = True
     for board in boards:
-        for c in check_board(pcbnew.LoadBoard(str(project.layout_path(board))), project.parts(board)):
+        checks = check_board(pcbnew.LoadBoard(str(project.layout_path(board))), project.parts(board))
+        if tier := assembly_tier(checks):
+            print(f"{board}: {tier}")
+        for c in checks:
             where = (
                 f"rot {c.placement.rotation:3d} at ({c.placement.x:.2f}, {c.placement.y:.2f})" if c.placement else "no fit"
             )
