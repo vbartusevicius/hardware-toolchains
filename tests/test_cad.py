@@ -66,5 +66,12 @@ class Cad(unittest.TestCase):
         self.assertEqual(ndimage.label([1, 0, 1])[1], 2)
 
 
+    def test_enclosure_code_reads_the_project_spec(self):
+        product = self.dir / "hardware/product"
+        product.mkdir(parents=True)
+        (product / "spec.yaml").write_text("active_variant: v1\nvariants: {v1: {boards: [main]}}\n")
+        code = "from boardkit.project import SPEC, all_boards; print(all_boards(SPEC, 'v1'))"
+        self.assertIn("['main']", run("python3", "-c", code, cwd=str(self.dir)))
+
 if __name__ == "__main__":
     unittest.main()

@@ -119,6 +119,8 @@ RUN python3 /tmp/library_tables.py; rm -r /tmp/library_tables.py "$HOME/.cache"
 COPY --from=fastroute /out/ /
 COPY --from=krt /out/ /
 COPY --chmod=755 eda/place_board.py /usr/local/bin/place-board
+COPY --chmod=755 eda/board.sh /usr/local/bin/board
+COPY boardkit/ /opt/venv/lib/python3.13/site-packages/boardkit/
 
 
 FROM base AS cad
@@ -132,6 +134,8 @@ COPY requirements/cad.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv; \
     pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt; \
     rm /tmp/requirements.txt
+# boardkit.project reads the spec for enclosures too; the modules that need KiCad work only in eda.
+COPY boardkit/ /opt/venv/lib/python3.13/site-packages/boardkit/
 
 
 FROM base AS firmware

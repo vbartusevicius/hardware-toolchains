@@ -1,3 +1,4 @@
 *
 !eda/
 !requirements/*.txt
+!boardkit/*.py

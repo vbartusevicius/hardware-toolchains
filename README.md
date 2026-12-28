@@ -4,7 +4,7 @@ Docker images with the design tools for my hardware projects. They replace the c
 
 | Image | Contains |
 | --- | --- |
-| [`valentas/hardware-eda`](https://hub.docker.com/r/valentas/hardware-eda) | KiCad 10 with symbols, footprints and 3D models, SKiDL, kinet2pcb, ngspice, KiCadRoutingTools (placer), fastroute (router), JLC2KiCadLib, OR-Tools, shapely, matplotlib, pytest |
+| [`valentas/hardware-eda`](https://hub.docker.com/r/valentas/hardware-eda) | KiCad 10 with symbols, footprints and 3D models, SKiDL, kinet2pcb, ngspice, KiCadRoutingTools (placer), fastroute (router), the `board` command, JLC2KiCadLib, OR-Tools, shapely, matplotlib, pytest |
 | [`valentas/hardware-cad`](https://hub.docker.com/r/valentas/hardware-cad) | CadQuery, OpenCascade, VTK (renders without a display), trimesh, scipy, matplotlib, rsvg-convert, pytest |
 | [`valentas/hardware-firmware`](https://hub.docker.com/r/valentas/hardware-firmware) | PlatformIO, g++ with address and undefined-behaviour sanitizers, clang-format 19, clang-tidy 19 |
 
@@ -63,6 +63,36 @@ place-board apply out/s10.kicad_pcb board.kicad_pcb                           # 
 
 `place-board --help` lists all plan fields.
 
+## Circuits, checks and releases
+
+`board` holds the scripts that were copied between the projects. It runs anywhere inside a project, in the eda image. The cad image has `boardkit.project` for reading the spec.
+
+The main commands:
+
+```bash
+board circuits            # netlists and parts lists from the SKiDL sources
+board components          # part positions, sizes and heights for the CAD side
+board jlc check           # every part against JLCPCB's data: value, pins, placement
+board release             # Gerbers, ODB++, JLCPCB files, drawings, models, panel and parts orders
+```
+
+`board help` lists the rest. It expects this layout:
+
+| Path in the project | Content |
+| --- | --- |
+| `hardware/product/spec.yaml` | Variants and their `boards`, `accessory_boards` (not on the panel) and `legacy_boards` (released, never ordered) |
+| `hardware/circuits/variants/<variant>/<board>.py` | The circuit: `build()` and `NET_CLASSES` |
+| `hardware/circuits/variants/<variant>/layout_<board>.yaml` | Board frame and part heights |
+| `hardware/circuits/project.py` | What only this project knows: passives, off-board parts, extra release steps |
+| `hardware/layout/<variant>/<board>/<board>.kicad_pcb` | The stored layout |
+| `hardware/product/jlc_reference.json` | JLCPCB's data for every part, written by `board jlc snapshot` |
+
+Settings go under `tooling:` in `spec.yaml`. The text at the top of each file in [`boardkit/`](boardkit) describes its settings; `boardkit/project.py` describes the hooks. Python code imports the same functions with `from boardkit import release`.
+
+- `JLC_LIVE=0` checks against the stored JLCPCB data, without the network and without stock. Use it in CI.
+- A part that could not be checked is printed as `NOT CHECKED`.
+- Placing, routing and cleaning up tracks is still each project's own `layout.py`.
+
 ## Tags
 
 | Tag | Meaning |
@@ -79,7 +109,7 @@ docker buildx bake                                # all images, or: docker build
 tests/run.sh cad valentas/hardware-cad:dev
 ```
 
-The tests use the tools as projects do. For example, the eda test turns a SKiDL circuit into a board, routes it with fastroute, runs DRC, and exports Gerbers, STEP and a render.
+The tests use the tools as projects do. For example, the eda test turns a SKiDL circuit into a board, routes it with fastroute, runs DRC, and exports Gerbers, STEP and a render. A second one releases a small project of two boards with `board`.
 
 ## Updating
 
@@ -104,6 +134,10 @@ Every merge to `main` builds, tests and publishes all three images. Pull request
 Images are published only after all of them passed their tests on both architectures. Each comes with a software bill of materials and build provenance.
 
 The repository needs two secrets: `DOCKERHUB_USERNAME`, and `DOCKERHUB_TOKEN`, a Docker Hub access token with read and write permission.
+
+## Changing `boardkit`
+
+Projects pin an image, so a change reaches a board only when its project takes a newer image. Before merging, release the projects with the `:dev` image and compare the JLCPCB files, Gerbers and panel with the committed release. Facts about one product belong in that project's `project.py` or `spec.yaml`.
 
 ## What does not belong here
 
