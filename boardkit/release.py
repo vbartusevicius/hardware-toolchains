@@ -182,9 +182,11 @@ def release_board(board, root, checks):
             "--include-silkscreen",
             "--include-soldermask",
         )
+    renders = project.BUILD / VARIANT / board / "render/release"
+    shutil.rmtree(renders, ignore_errors=True)  # views an older version drew must not be released again
     render_board.render(board, "release", drc_report=out / "drc.json")
     shutil.copytree(
-        project.BUILD / VARIANT / board / "render/release",
+        renders,
         out / "renders",
         ignore=shutil.ignore_patterns("drc.json", "zoom_*"),
     )

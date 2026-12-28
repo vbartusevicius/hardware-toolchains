@@ -180,6 +180,57 @@ class Board(unittest.TestCase):
         finally:
             reference.write_text(good)
 
+    def test_a_part_for_a_board_cutout_stops_on_a_flat_board(self):
+        reference = self.root / "hardware/product/jlc_reference.json"
+        good = reference.read_text()
+        bad = json.loads(good)
+        bad["parts"]["C20526"]["has_board_cutout"] = True
+        reference.write_text(json.dumps(bad))
+        try:
+            with self.assertRaisesRegex(AssertionError, re.compile("Q1.*needs a board cut-out", re.S)):
+                run("board", "jlc", "check", cwd=str(self.root))
+        finally:
+            reference.write_text(good)
+
+    def test_a_reference_without_cutout_data_is_refused(self):
+        reference = self.root / "hardware/product/jlc_reference.json"
+        good = reference.read_text()
+        old = json.loads(good)
+        del old["parts"]["C20526"]["has_board_cutout"]
+        reference.write_text(json.dumps(old))
+        try:
+            with self.assertRaisesRegex(AssertionError, "board jlc snapshot"):
+                run("board", "jlc", "check", cwd=str(self.root))
+        finally:
+            reference.write_text(good)
+
+    def test_another_maker_is_reported(self):
+        from boardkit.jlc_parts import same_maker
+
+        for ours, theirs, same in (
+            ("TI", "Texas Instruments", True),
+            ("AOS", "Alpha & Omega Semicon", True),
+            ("CJ", "Jiangsu Changjing Electronics Technology Co., Ltd.", True),
+            ("MDD", "MDD(Microdiode Semiconductor)", True),
+            ("onsemi", "", True),
+            ("Littelfuse", "YTL", False),
+            ("MDD", "Diodes Incorporated", False),
+        ):
+            self.assertEqual(same_maker(ours, theirs), same, f"{ours} / {theirs}")
+
+    def test_a_dropped_connection_is_retried(self):
+        import urllib.error
+        from unittest import mock
+
+        from boardkit import jlc_parts
+
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"data": 1}'
+        path = self.root / "fetched.json"
+        dropped = urllib.error.URLError("EOF")
+        with mock.patch("urllib.request.urlopen", side_effect=[dropped, answer]), mock.patch("time.sleep"):
+            self.assertEqual(jlc_parts.fetch("https://example.com", path), {"data": 1})
+
     def test_only_polarised_parts_are_marked(self):
         from boardkit.assembly_drawing import mark_kind
 

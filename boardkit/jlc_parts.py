@@ -13,7 +13,11 @@ Refresh the reference with `board jlc snapshot`;
     hardware/product/jlc_pad_maps.yaml where the numbering differs) and
     covers every pin of ours: this proves the package and the pin mapping,
     and yields the placement rotation and centre JLCPCB needs
+  - a part JLCPCB draws with a board cut-out sits in one on our board too
   - in live mode only, current stock covers the order quantity
+
+A maker that differs from JLCPCB's is only a note: brands have several names, but a look-alike part may have other
+ratings. Compare its datasheet, then name JLCPCB's maker in the circuit.
 
 Placement model, read from JLCPCB's own preview (tests/jlc_preview.json): a top part is turned
 counter-clockwise as seen from the top. A bottom part is turned counter-clockwise as seen from below,
@@ -47,7 +51,7 @@ _refreshed = set()  # files downloaded by this run: boards share parts, and both
 
 
 def fetch(url, path, attempts=6, *, refresh=False):
-    """Cached GET; both services answer 403 when asked too fast, so wait and
+    """Cached GET; both services answer 403 or drop the connection when asked too fast, so wait and
     retry. A refresh downloads each URL once per run."""
     if not path.exists() or (refresh and path not in _refreshed):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,8 +60,9 @@ def fetch(url, path, attempts=6, *, refresh=False):
                 with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=30) as response:
                     path.write_bytes(response.read())
                 break
-            except urllib.error.HTTPError as error:
-                if error.code != 403 or attempt == attempts - 1:
+            except OSError as error:  # HTTPError, URLError, a dropped connection or a timeout
+                refused = isinstance(error, urllib.error.HTTPError) and error.code != 403
+                if refused or attempt == attempts - 1:
                     raise
                 time.sleep(15 * (attempt + 1))
         _refreshed.add(path)
@@ -202,8 +207,28 @@ def attribute(record, name):
     return next((a["attribute_value_name"] for a in record.get("attributes") or [] if a["attribute_name_en"] == name), None)
 
 
+def easyeda_cutout(lcsc):
+    """Whether the downloaded footprint has a board cut-out: a SOLIDREGION shape whose layer tag is npth."""
+    result = json.loads((CACHE / f"{lcsc}.easyeda.json").read_text()).get("result") or {}
+    shapes = result.get("packageDetail", {}).get("dataStr", {}).get("shape", [])
+    return any("SOLIDREGION" in str(s) and "npth" in str(s).lower() for s in shapes)
+
+
 def normalised(mpn):
     return re.sub(r"[^A-Z0-9]", "", (mpn or "").upper())
+
+
+MAKER_ALIASES = {"CJ": "CHANGJING", "CHANGJIANG": "CHANGJING", "AOS": "ALPHAOMEGA"}
+
+
+def same_maker(ours, theirs):
+    """'TI' and 'Texas Instruments', or 'MDD' and 'MDD(Microdiode Semiconductor)'. True when either is unknown."""
+    if not ours or not theirs:
+        return True
+    words = [w for w in re.split(r"[^A-Z0-9]+", ours.upper()) if w]
+    initials = "".join(w[0] for w in re.split(r"[^A-Z0-9]+", theirs.upper()) if w)
+    known = normalised(theirs)
+    return initials.startswith("".join(words)) or any(MAKER_ALIASES.get(w, w) in known for w in words if len(w) > 1)
 
 
 def value_problems(part, record):
@@ -311,7 +336,11 @@ UNVERIFIED_HAND_PARTS = tuple(map(str, project.SPEC.get("tooling", {}).get("unve
 
 
 def load_reference():
-    return json.loads(REFERENCE.read_text())["parts"]
+    parts = json.loads(REFERENCE.read_text())["parts"]
+    old = sorted(lcsc for lcsc, data in parts.items() if "has_board_cutout" not in data)
+    if old:
+        raise SystemExit(f"{REFERENCE.name} does not say whether {', '.join(old[:5])} need a cut-out: run `board jlc snapshot`")
+    return parts
 
 
 def supplier_data(lcsc, *, refresh=False):
@@ -323,7 +352,13 @@ def supplier_data(lcsc, *, refresh=False):
         pin_names = easyeda_pin_names(lcsc, refresh=False)
     except (KeyError, TypeError):
         footprint, pads, pin_names = None, None, {}
-    return {"record": record, "footprint": footprint, "pads": pads, "pin_names": pin_names}
+    return {
+        "record": record,
+        "footprint": footprint,
+        "pads": pads,
+        "pin_names": pin_names,
+        "has_board_cutout": easyeda_cutout(lcsc),
+    }
 
 
 def reference_key(part):
@@ -369,11 +404,6 @@ def snapshot(*, cached=False):
         notice = drawing.get("head", {}).get("license")
         if notice:
             notices.add(notice)
-        # Detect EasyEDA board cut-out: a SOLIDREGION shape whose layer tag is npth.
-        # Such a footprint needs an Edge.Cuts/NPTH opening in our .kicad_mod or it
-        # won't reflow on a flat board. Recorded so the offline guard test works.
-        shapes = drawing.get("shape", [])
-        data["has_board_cutout"] = any("SOLIDREGION" in str(s) and "npth" in str(s).lower() for s in shapes)
     document = {
         "source": "嘉立创EDA/EasyEDA官方库 (JLCEDA/EasyEDA Official Library) and JLCPCB catalogue",
         "source_links": ["https://lceda.cn/", "https://easyeda.com", JLC_URL, EASYEDA_URL],
@@ -415,6 +445,15 @@ def check_pinout(check, fp, part, pinout):
         )
     check.problems += name_problems(check.ref, part.get("pins", {}), pinout.get("names", {}))
     check.problems += net_problems(fp, pinout.get("nets", {}))
+
+
+def has_opening(fp):
+    """Whether our footprint opens the board: an outline of its own or an unplated hole."""
+    import pcbnew
+
+    return any(item.GetLayer() == pcbnew.Edge_Cuts for item in fp.GraphicalItems()) or any(
+        pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH for pad in fp.Pads()
+    )
 
 
 def net_problems(fp, wanted_nets):
@@ -472,6 +511,10 @@ def check_board(pcb, parts, *, live=False):
         check.library = record.get("componentLibraryType", "")
         if part["lcsc"]:
             check.problems += value_problems(part, record)
+            if not same_maker(part.get("mfr", ""), record.get("componentBrandEn", "")):
+                check.notes.append(f"{key} is made by {record['componentBrandEn']}, the circuit names {part['mfr']}")
+        if data.get("has_board_cutout") and not has_opening(fp):
+            check.problems.append(f"{key} needs a board cut-out, which our footprint lacks: its leads end above a flat board")
         if live and part["assembly"] == "jlc":
             check.stock = int(record.get("stockCount") or 0)
             if check.stock < quantity[key] * ORDER_BOARDS and not part.get("stock_optional"):
