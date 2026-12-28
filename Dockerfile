@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Toolchain images for the hardware projects. One stage per image:
-#   eda       KiCad, SKiDL, ngspice, OR-Tools, fastroute, JLC2KiCadLib
+#   eda       KiCad, SKiDL, ngspice, KiCadRoutingTools (placer), fastroute (router), JLC2KiCadLib
 #   cad       CadQuery, VTK, trimesh
 #   firmware  PlatformIO, g++ with sanitizers, clang-format/clang-tidy
 #
@@ -61,6 +61,28 @@ RUN case "${TARGETARCH}" in \
     install -D -m 644 -t /out/usr/share/doc/fastroute "/tmp/${name}/LICENSE" "/tmp/${name}/NOTICE"
 
 
+# ---- KiCadRoutingTools: source at one commit; git checks the content against it ----
+FROM base AS krt
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ARG KRT_VERSION=0.25.2
+ARG KRT_COMMIT=c2cd38ec5c0e0073ef5db7dda5ad8c9afa426265
+RUN apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y cargo gcc libc6-dev python3-dev; \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN git init -q; \
+    git fetch -q --depth 1 https://github.com/drandyhaas/KiCadRoutingTools.git "${KRT_COMMIT}"; \
+    git checkout -q FETCH_HEAD; \
+    [[ $(tr -d '[:space:]' < VERSION) == "${KRT_VERSION}" ]]; \
+    # Cargo.lock holds the checksum of every crate; --locked refuses anything else.
+    cargo build --release --locked --manifest-path rust_router/Cargo.toml; \
+    skill=.claude/skills/plan-pcb-placement/scripts; \
+    install -d /out/opt/krt/rust_router "/out/opt/krt/${skill}"; \
+    cp -R LICENSE VERSION requirements.txt py_placer py_router py_tools /out/opt/krt/; \
+    cp "${skill}"/*.py "/out/opt/krt/${skill}/"; \
+    install -m 755 rust_router/target/release/libgrid_router.so /out/opt/krt/rust_router/grid_router.so
+
+
 FROM base AS eda
 # These versions must exist together in DEBIAN_SNAPSHOT.
 ARG KICAD_VERSION=10.0.9+dfsg-1~bpo13+1
@@ -95,6 +117,8 @@ ENV KICAD_SYMBOL_DIR=/usr/share/kicad/symbols \
 COPY eda/library_tables.py /tmp/library_tables.py
 RUN python3 /tmp/library_tables.py; rm -r /tmp/library_tables.py "$HOME/.cache"
 COPY --from=fastroute /out/ /
+COPY --from=krt /out/ /
+COPY --chmod=755 eda/place_board.py /usr/local/bin/place-board
 
 
 FROM base AS cad

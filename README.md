@@ -4,7 +4,7 @@ Docker images with the design tools for my hardware projects. They replace the c
 
 | Image | Contains |
 | --- | --- |
-| [`valentas/hardware-eda`](https://hub.docker.com/r/valentas/hardware-eda) | KiCad 10 with symbols, footprints and 3D models, SKiDL, kinet2pcb, ngspice, OR-Tools, fastroute, JLC2KiCadLib, shapely, matplotlib, pytest |
+| [`valentas/hardware-eda`](https://hub.docker.com/r/valentas/hardware-eda) | KiCad 10 with symbols, footprints and 3D models, SKiDL, kinet2pcb, ngspice, KiCadRoutingTools (placer), fastroute (router), JLC2KiCadLib, OR-Tools, shapely, matplotlib, pytest |
 | [`valentas/hardware-cad`](https://hub.docker.com/r/valentas/hardware-cad) | CadQuery, OpenCascade, VTK (renders without a display), trimesh, scipy, matplotlib, rsvg-convert, pytest |
 | [`valentas/hardware-firmware`](https://hub.docker.com/r/valentas/hardware-firmware) | PlatformIO, g++ with address and undefined-behaviour sanitizers, clang-format 19, clang-tidy 19 |
 
@@ -48,6 +48,21 @@ What every image guarantees:
 - It runs as root by default. With `--user "$(id -u):$(id -g)"` files get your own user on Linux.
 - KiCad finds the project's own footprints as `gateway_fp` in `/work/hardware/circuits/lib/gateway_fp.pretty`.
 
+## Place a board
+
+`place-board` runs the placer of [KiCadRoutingTools](https://github.com/drandyhaas/KiCadRoutingTools) with the board's own rules:
+
+```bash
+place-board board.kicad_pcb out/ --plan layout_main.yaml --parts parts.json   # 12 placements, the best 6 listed in out/candidates.json
+place-board apply out/s10.kicad_pcb board.kicad_pcb                           # move the parts there and remove all tracks
+```
+
+- The board must already hold every part and the outline, with the fixed parts locked.
+- The plan must list every reserved area: posts, clips, antennas, labels. Without a `keepouts` list the command stops, because the placer would otherwise fill those areas.
+- Route every listed placement and keep the best. The placer's own cost does not show whether a board can be routed.
+
+`place-board --help` lists all plan fields.
+
 ## Tags
 
 | Tag | Meaning |
@@ -75,6 +90,7 @@ The [Updates workflow](.github/workflows/updates.yml) compares every pinned tool
 | Python package | Change it in `requirements/*.in`, then run `scripts/lock.sh`. `scripts/lock.sh --upgrade` also refreshes indirect packages. |
 | KiCad or any Debian package | Set `DEBIAN_SNAPSHOT` to a [newer snapshot](https://snapshot.debian.org/archive/debian/), and the three `KICAD_*_VERSION` values to what it contains. Refresh the base image digest at the same time. |
 | fastroute | Set the version and both checksums from its `SHA256SUMS.txt`. |
+| KiCadRoutingTools | Set the version and the commit its tag points to. Then place and route a few project boards and compare: a new version changes every placement. |
 | Workflow actions | Dependabot opens a pull request each month. |
 
 Python packages younger than 7 days are skipped, so that a hijacked release has time to be noticed.

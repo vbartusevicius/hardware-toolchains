@@ -21,7 +21,7 @@ target "eda" {
   inherits = ["_image"]
   target   = "eda"
   tags     = ["${NAMESPACE}/hardware-eda:${TAG}"]
-  labels   = { "org.opencontainers.image.description" = "KiCad, SKiDL, ngspice, OR-Tools and fastroute for scripted PCB design" }
+  labels   = { "org.opencontainers.image.description" = "KiCad, SKiDL, ngspice, KiCadRoutingTools and fastroute for scripted PCB design" }
 }
 
 target "cad" {

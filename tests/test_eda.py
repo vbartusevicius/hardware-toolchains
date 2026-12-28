@@ -85,7 +85,61 @@ class Eda(unittest.TestCase):
         deck.write_text("divider\nV1 in 0 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.print op v(out)\n.end\n")
         self.assertRegex(run("ngspice", "-b", str(deck)), r"5\.0+e\+00")
 
-    def test_placer_solves(self):
+    def test_place_board_keeps_reserved_areas_and_domains(self):
+        import pcbnew
+        mm = pcbnew.FromMM
+        work = self.dir / "placer"
+        work.mkdir()
+        board = pcbnew.BOARD()
+        edge = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
+        edge.SetLayer(pcbnew.Edge_Cuts)
+        edge.SetStart(pcbnew.VECTOR2I(0, mm(-20)))
+        edge.SetEnd(pcbnew.VECTOR2I(mm(40), 0))
+        edge.SetWidth(mm(0.1))
+        board.Add(edge)
+        nets = {}
+        for name in ("A", "B", "C", "D"):
+            nets[name] = pcbnew.NETINFO_ITEM(board, name)
+            board.Add(nets[name])
+        library = "/usr/share/kicad/footprints/Resistor_SMD.pretty"
+        # R1 is fixed. R1 to R3 are in the left domain, R4 and R5 in the right one.
+        for i, (x, a, b) in enumerate(((3, "A", "B"), (8, "A", "B"), (13, "A", "B"), (28, "C", "D"), (34, "C", "D")), 1):
+            f = pcbnew.FootprintLoad(library, "R_0805_2012Metric")
+            f.SetReference(f"R{i}")
+            board.Add(f)
+            f.SetPosition(pcbnew.VECTOR2I(mm(x), mm(-10)))
+            for pad, net in zip(f.Pads(), (a, b)):
+                pad.SetNet(nets[net])
+            f.SetLocked(i == 1)
+        path = work / "board.kicad_pcb"
+        board.Save(str(path))
+        original = path.read_bytes()
+        (work / "parts.json").write_text(json.dumps([{"ref": f"R{i}", "place": "left" if i < 4 else "right"} for i in range(1, 6)]))
+        frame = {"size": {"x": 40, "y": 20}, "domain_regions": {
+            "LEFT": [{"x0": 0, "y0": 0, "x1": 18, "y1": 20}], "RIGHT": {"x0": 22, "y0": 0, "x1": 40, "y1": 20}}}
+        plan = work / "plan.yaml"
+        command = ("place-board", str(path), str(work / "out"), "--plan", str(plan), "--parts", str(work / "parts.json"),
+                   "--seeds", "2", "--keep", "2", "--moves", "3000")
+        plan.write_text(json.dumps({"frame": frame}))
+        with self.assertRaisesRegex(AssertionError, "reserved"):  # a plan must list its reserved areas
+            run(*command)
+        plan.write_text(json.dumps({"frame": frame, "keepouts": [{"x0": 0, "y0": 12, "x1": 40, "y1": 20, "side": "both"}]}))
+        run(*command)
+        self.assertEqual(path.read_bytes(), original)
+        names = json.loads((work / "out/candidates.json").read_text())["candidates"]
+        self.assertTrue(names)
+        for name in names:
+            run("place-board", "apply", str(work / "out" / name), str(path))
+            for f in pcbnew.LoadBoard(str(path)).Footprints():
+                x, y = pcbnew.ToMM(f.GetPosition().x), -pcbnew.ToMM(f.GetPosition().y)
+                ref = f.GetReference()
+                if ref == "R1":
+                    self.assertEqual((x, y), (3, 10))
+                    continue
+                self.assertTrue(0 < y < 12, f"{name}: {ref} in the reserved area")
+                self.assertTrue(0 < x < 18 if ref in ("R2", "R3") else 22 < x < 40, f"{name}: {ref} left its domain")
+
+    def test_ortools_solves(self):  # still used by the projects' own placers
         from ortools.sat.python import cp_model
         m = cp_model.CpModel()
         x, y = (m.new_int_var(0, 9, n) for n in "xy")

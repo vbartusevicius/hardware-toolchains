@@ -69,6 +69,8 @@ def main() -> int:
     rows.append((f"kicad (Debian snapshot {snapshot})", arg("KICAD_VERSION"), kicad))
     release = json.loads(fetch("https://api.github.com/repos/parisxmas/fastroute/releases/latest"))
     rows.append(("fastroute", arg("FASTROUTE_VERSION"), release["tag_name"].lstrip("v")))
+    release = json.loads(fetch("https://api.github.com/repos/drandyhaas/KiCadRoutingTools/releases/latest"))
+    rows.append(("KiCadRoutingTools", arg("KRT_VERSION"), release["tag_name"].lstrip("v")))
     pins: dict[str, str] = {}
     for path in sorted((ROOT / "requirements").glob("*.in")):
         pins.update(re.findall(r"^([\w.-]+)==(\S+)", path.read_text(), re.M))
