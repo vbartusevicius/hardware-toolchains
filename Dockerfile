@@ -73,7 +73,7 @@ WORKDIR /src
 RUN git init -q; \
     git fetch -q --depth 1 https://github.com/drandyhaas/KiCadRoutingTools.git "${KRT_COMMIT}"; \
     git checkout -q FETCH_HEAD; \
-    [[ $(tr -d '[:space:]' < VERSION) == "${KRT_VERSION}" ]]; \
+    [ "$(tr -d '[:space:]' < VERSION)" = "${KRT_VERSION}" ]; \
     # Cargo.lock holds the checksum of every crate; --locked refuses anything else.
     cargo build --release --locked --manifest-path rust_router/Cargo.toml; \
     skill=.claude/skills/plan-pcb-placement/scripts; \

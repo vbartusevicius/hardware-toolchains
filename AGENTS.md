@@ -7,5 +7,5 @@ Read `README.md` first; it explains the images, tags and update steps.
 - `requirements/*.txt` are generated. Edit `*.in` and run `scripts/lock.sh`.
 - A tool that projects rely on needs a test in `tests/` that uses it for real work, not only `--version`.
 - `/work`, `/home/tool`, `/opt/venv`, `/opt/platformio`, `place-board`, the `bash -c` entrypoint and the `gateway_fp` library are used by projects. Changing one breaks them: say so in the commit message and plan the change in each project.
-- Run before pushing: `docker buildx bake`, then `tests/run.sh <image> valentas/hardware-<image>:dev` for each image, on the changed images at least.
+- Run before pushing: `docker run --rm -v "$PWD:/r:ro" -w /r ghcr.io/hadolint/hadolint:v2.15.1 hadolint Dockerfile` (the version CI uses; others report different things), `docker buildx bake`, then `tests/run.sh <image> valentas/hardware-<image>:dev` for each image, on the changed images at least.
 - Every push to `main` publishes images to Docker Hub. Work on a branch, and merge only with the owner's approval.
