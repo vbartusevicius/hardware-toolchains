@@ -18,6 +18,7 @@ import pcbnew
 from PIL import Image, ImageDraw, ImageFont
 
 from boardkit import project
+from boardkit.photo import SIDES, photograph
 from boardkit.project import REPO, VARIANT
 
 PX_PER_MM = 40
@@ -264,42 +265,6 @@ def bounds(board):
     return to_mm(box.GetLeft()), to_mm(box.GetTop()), to_mm(box.GetRight()), to_mm(box.GetBottom())
 
 
-def render_3d_views(pcb_path, out_dir, box):
-    """Render photorealistic KiCad 10 raytraced 3D top and bottom board PNGs
-    with transparent backgrounds for release packages and README documentation."""
-    bw = max(10.0, box[2] - box[0])
-    bh = max(10.0, box[3] - box[1])
-    px_per_mm = 20.0
-    width = round(bw * px_per_mm) + 160
-    height = round(bh * px_per_mm) + 160
-    for side in ("top", "bottom"):
-        out = out_dir / f"{side}_3d.png"
-        subprocess.run(
-            [
-                "kicad-cli",
-                "pcb",
-                "render",
-                "--side",
-                side,
-                "--quality",
-                "high",
-                "--background",
-                "transparent",
-                "--width",
-                str(width),
-                "--height",
-                str(height),
-                "--zoom",
-                "0.90",
-                "-o",
-                str(out),
-                str(pcb_path),
-            ],
-            capture_output=True,
-            check=True,
-        )
-
-
 def save_zooms(canvases, zooms, out_dir):
     for name, z in zooms.items():
         for view, canvas in canvases.items():
@@ -377,7 +342,8 @@ def render(name, label, placement=False, photo=None, drc_report=None):
     canvases["overlay"] = canvas
     save_zooms(canvases, plan.get("zooms", {}), out_dir)
     if project.SPEC.get("tooling", {}).get("render_3d", False) if photo is None else photo:
-        render_3d_views(pcb_path, out_dir, box)
+        for side in SIDES:
+            photograph(pcb_path, side, out_dir / f"{side}_3d.png")
 
     errors = sum(1 for v in drc.get("violations", []) if v["severity"] == "error")
     print(

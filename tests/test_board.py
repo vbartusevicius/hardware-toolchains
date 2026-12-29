@@ -168,6 +168,26 @@ class Board(unittest.TestCase):
         order = {r["LCSC Part Number"]: int(r["Quantity"]) for r in rows(self.release / "order_lcsc.csv")}
         self.assertEqual(order, {"C17513": 4, "C20526": 2, "C492401": 2})
 
+    def test_photos_share_one_scale_and_name_parts_without_a_model(self):
+        import pcbnew
+        from PIL import Image
+
+        bare = self.root / "bare.kicad_pcb"
+        board = pcbnew.LoadBoard(str(self.root / "hardware/layout/v1/main/main.kicad_pcb"))
+        board.FindFootprintByReference("R1").Models().clear()
+        pcbnew.SaveBoard(str(bare), board)
+        log = run("board", "photo", "--out", str(self.root / "docs"), "main", str(bare), cwd=str(self.root))
+        self.assertRegex(log, r"bare: NO 3D MODEL, not in the picture: R1\n")
+        self.assertNotIn("main: NO 3D MODEL", log)
+        widths = []
+        for name in ("main-top", "main-bottom", "bare-top"):
+            image = Image.open(self.root / f"docs/{name}.png")
+            self.assertEqual(image.mode, "RGBA")
+            self.assertEqual(image.getchannel("A").histogram()[1:200], [0] * 199, "the floor shadow is still there")
+            self.assertAlmostEqual(image.width / image.height, WIDTH / HEIGHT, delta=0.08, msg=name)
+            widths.append(image.width)
+        self.assertLess(max(widths) - min(widths), 12)
+
     def test_a_wrong_part_stops_the_release(self):
         reference = self.root / "hardware/product/jlc_reference.json"
         good = reference.read_text()

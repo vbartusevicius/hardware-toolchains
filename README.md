@@ -73,6 +73,7 @@ The main commands:
 board circuits            # netlists and parts lists from the SKiDL sources
 board components          # part positions, sizes and heights for the CAD side
 board jlc check           # every part against JLCPCB's data: value, pins, placement
+board photo               # raytraced pictures of the finished boards, for READMEs
 board release             # Gerbers, ODB++, JLCPCB files, drawings, models, panel and parts orders
 ```
 
@@ -92,6 +93,16 @@ Settings go under `tooling:` in `spec.yaml`. The text at the top of each file in
 - `JLC_LIVE=0` checks against the stored JLCPCB data, without the network and without stock. Use it in CI.
 - A part that could not be checked is printed as `NOT CHECKED`.
 - Placing, routing and cleaning up tracks is still each project's own `layout.py`.
+
+## Pictures of boards
+
+| For | Use | Image |
+| --- | --- | --- |
+| A board in a README or guide | `board photo --out docs/images` | eda |
+| The enclosure with its real boards inside | `boardkit.board_model`: a board's STEP file as VTK actors | cad |
+| A part that KiCad has no 3D model for | `boardkit.part_models`: ready models such as the XIAO ESP32C6, and the colours and helpers for new ones | cad |
+
+`board photo` lists every part without a 3D model, because KiCad leaves it out of the picture without a word.
 
 ## Tags
 

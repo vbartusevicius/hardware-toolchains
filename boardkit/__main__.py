@@ -4,6 +4,7 @@ board circuits                          netlists, parts lists and the assembly p
 board schematic <board> ...             .kicad_sch drawings (slow, optional)
 board components [<board> ...]          part positions, sizes and heights for the CAD side
 board render <board> [<label>]          layer views with DRC markers
+board photo [--out <dir>] [<board> ...] raytraced pictures for READMEs
 board drawing <board> <out.pdf>         hand-assembly drawing
 board jlc check|snapshot|stock          JLCPCB parts: check, refresh the committed reference, live stock
 board release [<board> ...]             fabrication release and panel
@@ -33,6 +34,10 @@ def main(argv=None):
 
         render_board.render(args[0], args[1] if len(args) > 1 else "routed")
         return 0
+    if command == "photo":
+        from boardkit import photo
+
+        return photo.main(args)
     if command == "drawing" and len(args) == 2:
         from boardkit import assembly_drawing
 
