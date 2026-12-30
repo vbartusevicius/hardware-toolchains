@@ -85,6 +85,11 @@ class Eda(unittest.TestCase):
         deck.write_text("divider\nV1 in 0 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.print op v(out)\n.end\n")
         self.assertRegex(run("ngspice", "-b", str(deck)), r"5\.0+e\+00")
 
+    @staticmethod
+    def place_board():
+        from importlib.machinery import SourceFileLoader
+        return SourceFileLoader("place_board", "/usr/local/bin/place-board").load_module()
+
     def test_place_board_keeps_reserved_areas_and_domains(self):
         import pcbnew
         mm = pcbnew.FromMM
@@ -139,9 +144,44 @@ class Eda(unittest.TestCase):
                 self.assertTrue(0 < y < 12, f"{name}: {ref} in the reserved area")
                 self.assertTrue(0 < x < 18 if ref in ("R2", "R3") else 22 < x < 40, f"{name}: {ref} left its domain")
 
+    def test_place_board_reads_plans_with_y_down(self):
+        tool = self.place_board()
+        area = {"name": "antenna", "x0": 1, "y0": -9, "x1": 4, "y1": -2, "side": "both"}
+        for plan in ({"frame": {"y_axis": "down"}, "keepouts": [area]}, {"frame": {"y_axis": "down"}, "placement": {"keepouts": [area]}}):
+            self.assertEqual(tool.y_up(plan)["keepouts"], [area | {"y0": 2, "y1": 9}])
+        up = {"frame": {}, "keepouts": [area]}
+        self.assertIs(tool.y_up(up), up)
+        with self.assertRaisesRegex(SystemExit, "slots"):
+            tool.y_up({"frame": {"y_axis": "down", "slots": []}, "keepouts": [area]})
+
+    def test_place_board_reads_datasheet_distances(self):
+        import pcbnew
+        tool = self.place_board()
+        board = pcbnew.BOARD()
+        nets = {}
+        for name in ("VIN", "SW", "GND"):
+            nets[name] = pcbnew.NETINFO_ITEM(board, name)
+            board.Add(nets[name])
+        parts = {}
+        for ref, pads in (("C1", ("VIN", "GND")), ("U1", ("VIN", "GND")), ("R1", ("SW", "GND"))):
+            parts[ref] = pcbnew.FootprintLoad("/usr/share/kicad/footprints/Resistor_SMD.pretty", "R_0805_2012Metric")
+            board.Add(parts[ref])
+            for pad, net in zip(parts[ref].Pads(), pads):
+                pad.SetNet(nets[net])
+        plan = {"placement": {"close": [{"part": "C1", "to": "U1", "max": 1.5}]}}
+        self.assertEqual(tool.close_claims(plan, parts),
+                         [{"ref": "C1", "near": "U1", "max_mm": 1.5, "pads": {"C1": ["1"], "U1": ["1"]}}])
+        for row, reason in (({"part": "R1", "to": "U1", "max": 2}, "share no net"), ({"part": "C9", "to": "U1", "max": 2}, "C9")):
+            with self.assertRaisesRegex(SystemExit, reason):
+                tool.close_claims({"placement": {"close": [row]}}, parts)
+
+        claims = tool.close_claims(plan, parts)
+        self.assertEqual(tool.missed_claims(claims, parts), [])
+        parts["C1"].SetPosition(pcbnew.VECTOR2I_MM(70, 0))
+        self.assertRegex(tool.missed_claims(claims, parts)[0], r"C1 to U1 on VIN 6\d\.\d mm \(max 1\.5\)")
+
     def test_place_board_survives_some_illegal_placements(self):
-        from importlib.machinery import SourceFileLoader
-        tool = SourceFileLoader("place_board", "/usr/local/bin/place-board").load_module()
+        tool = self.place_board()
         self.assertEqual(tool.usable({"judge": [10, 1, 6], "illegal": [1, 3]}), ["s10.kicad_pcb", "s6.kicad_pcb"])
         with self.assertRaisesRegex(SystemExit, "C4"):
             tool.usable({"judge": [], "illegal": [1], "illegal_why": {"1": {"C4": "body_contained vs U3"}}})

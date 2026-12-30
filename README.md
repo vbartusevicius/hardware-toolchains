@@ -58,6 +58,7 @@ place-board apply out/s10.kicad_pcb board.kicad_pcb                           # 
 ```
 
 - The board must already hold every part and the outline, with the fixed parts locked.
+- `placement.close` holds the distances from the datasheets (`{part: C11, to: U3, max: 1.5}`, mm between the pads that share a net), `placement.sketches` the datasheet layouts of converters.
 - The plan must list every reserved area: posts, clips, antennas, labels. Without a `keepouts` list the command stops, because the placer would otherwise fill those areas.
 - Route every listed placement and keep the best. The placer's own cost does not show whether a board can be routed.
 

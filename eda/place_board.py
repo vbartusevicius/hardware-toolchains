@@ -9,8 +9,12 @@ OUT gets one board per seed, without copper, and `candidates.json`: {"candidates
 A low placement cost does not prove that a board can be routed: route the candidates and keep the best.
 `apply` moves the parts of BOARD to where CANDIDATE has them and removes all tracks and vias.
 
-What the placer respects, beside courtyards, outline and locked parts, comes from the plan (mm, y up):
+What the placer respects, beside courtyards, outline and locked parts, comes from the plan (mm, y up unless
+`frame.y_axis: down`):
     keepouts or placement.keepouts   [{x0, y0, x1, y1, side: front|back|both}]   required, may be empty
+    placement.close      [{part: C11, to: U3, max: 1.5}]   largest gap on each net they share, except
+                         ground; placements that miss one are dropped
+    placement.sketches   datasheet layouts of converters, in the format of KiCadRoutingTools' fit_template.py
     frame.copper_keepout, frame.slots, frame.domain_regions, frame.isolators, case.legs|pegs|standoffs
 A part stays in the isolation domain it is in now, and isolators stay where they are.
 """
@@ -19,7 +23,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +37,7 @@ from shapely.ops import unary_union
 
 KRT = Path("/opt/krt")
 SLOT_MARGIN, COPPER_MARGIN = 0.5, 0.25
+GROUND = re.compile(r"^/?([ADPS]?GND|VSS)", re.I)
 # Half size of the area an enclosure contact needs, and the face it touches.
 CONTACTS = {"legs": ("B", 2.5), "pegs": ("F", 1.5), "standoffs": ("F", 1.5)}
 
@@ -38,6 +45,16 @@ CONTACTS = {"legs": ("B", 2.5), "pegs": ("F", 1.5), "standoffs": ("F", 1.5)}
 def rect(r: dict, margin: float = 0.0) -> tuple[float, float, float, float]:
     """A plan rectangle (y up) as a KiCad one (y down)."""
     return r["x0"] - margin, -r["y1"] - margin, r["x1"] + margin, -r["y0"] + margin
+
+
+def y_up(plan: dict) -> dict:
+    """The plan with its reserved areas in y up, whichever way it is written."""
+    if plan["frame"].get("y_axis", "up") == "up":
+        return plan
+    if unsupported := {"copper_keepout", "slots", "domain_regions"} & plan["frame"].keys() or plan.get("case"):
+        raise SystemExit(f"`y_axis: down` works only with keepouts, not with {', '.join(unsupported)}")
+    listed = plan.get("keepouts", plan.get("placement", {}).get("keepouts"))
+    return plan if listed is None else plan | {"keepouts": [k | {"y0": -k["y1"], "y1": -k["y0"]} for k in listed]}
 
 
 def position(fp: pcbnew.FOOTPRINT) -> tuple[float, float]:
@@ -116,6 +133,53 @@ def groups(parts: list[dict], footprints: dict[str, pcbnew.FOOTPRINT]) -> list[d
              "role": "core", "why": "circuit block"} for name, refs in blocks.items()]
 
 
+def close_claims(plan: dict, footprints: dict[str, pcbnew.FOOTPRINT]) -> list[dict]:
+    """`placement.close` in the placer's format: each named pad within `max` of the other part's pad on its net."""
+    claims = []
+    for row in plan.get("placement", {}).get("close", []):
+        part, to = row["part"], row["to"]
+        if missing := [r for r in (part, to) if r not in footprints]:
+            raise SystemExit(f"placement.close names parts that are not on the board: {', '.join(missing)}")
+        nets = {r: {p.GetNetname() for p in footprints[r].Pads()} for r in (part, to)}
+        shared = {n for n in nets[part] & nets[to] if n and not GROUND.match(n)}
+        if not shared:
+            raise SystemExit(f"placement.close: {part} and {to} share no net")
+        pads = {r: sorted({p.GetNumber() for p in footprints[r].Pads() if p.GetNetname() in shared}) for r in (part, to)}
+        claims.append({"ref": part, "near": to, "max_mm": float(row["max"]), "pads": pads})
+    return claims
+
+
+def gap(a: pcbnew.PAD, b: pcbnew.PAD) -> float:
+    p, q = a.GetBoundingBox(), b.GetBoundingBox()
+    dx = max(p.GetLeft() - q.GetRight(), q.GetLeft() - p.GetRight(), 0)
+    dy = max(p.GetTop() - q.GetBottom(), q.GetTop() - p.GetBottom(), 0)
+    return pcbnew.ToMM(int(math.hypot(dx, dy)))
+
+
+def missed_claims(claims: list[dict], footprints: dict[str, pcbnew.FOOTPRINT]) -> list[str]:
+    """The placer only tries to keep `placement.close`. On every net the two parts share, the nearest pads count."""
+    missed = []
+    for c in claims:
+        nets: dict[str, tuple[list, list]] = {}
+        for side, ref in enumerate((c["ref"], c["near"])):
+            for pad in footprints[ref].Pads():
+                if pad.GetNumber() in c["pads"][ref]:
+                    nets.setdefault(pad.GetNetname(), ([], []))[side].append(pad)
+        for net, (ours, theirs) in nets.items():
+            if (distance := min(gap(a, b) for a in ours for b in theirs)) > c["max_mm"]:
+                missed.append(f"{c['ref']} to {c['near']} on {net} {distance:.1f} mm (max {c['max_mm']:g})")
+    return missed
+
+
+def add_sketches(plan: dict, start: Path, intent: Path, out: Path) -> None:
+    for sketch in plan.get("placement", {}).get("sketches", []):
+        name = f"sketch_{sketch['anchor']}"
+        (out / f"{name}.json").write_text(json.dumps(sketch, indent=1))
+        log = krt("py_tools/fit_template.py", start, "--sketch", out / f"{name}.json", "--render", out / f"{name}.png",
+                  "--intent", intent, "--write-intent", intent)
+        (out / f"{name}.log").write_text(log)
+
+
 def krt(script: str, *args: object, ok: tuple[int, ...] = (0,)) -> str:
     env = os.environ | {"PYTHONPATH": str(KRT / "rust_router")}
     p = subprocess.run([sys.executable, str(KRT / script), *map(str, args)], env=env, cwd=KRT, text=True,
@@ -142,7 +206,8 @@ def place(board_path: Path, out: Path, plan: dict, parts: list[dict], seeds: int
     for item in [*board.GetTracks(), *(z for z in board.Zones() if not z.GetIsRuleArea())]:
         board.RemoveNative(item)
     footprints = {f.GetReference(): f for f in board.Footprints()}
-    reserved, isolators = keepouts(plan, footprints)
+    reserved, isolators = keepouts(y_up(plan), footprints)
+    close = close_claims(plan, footprints)
     for ref in isolators:
         footprints[ref].SetLocked(True)
     if all(f.IsLocked() for f in footprints.values()):
@@ -156,15 +221,27 @@ def place(board_path: Path, out: Path, plan: dict, parts: list[dict], seeds: int
     krt("py_tools/check_floorplan.py", start, "--emit-intent", intent_path, "--allow-unplaced")
     intent = json.loads(intent_path.read_text())
     intent["keepouts"] = intent.get("keepouts", []) + reserved
+    if close:
+        intent["proximity"] = intent.get("proximity", []) + close
     intent_path.write_text(json.dumps(intent, indent=1))
+    add_sketches(plan, start, intent_path, out)
 
     scattered = seeds // 2  # half start scattered, half with each circuit block gathered
     log = krt("py_placer/place_simple.py", start, out / "s{seed}.kicad_pcb", "--groups", out / "groups.json",
               "--intent", intent_path, "--json", out / "s{seed}.json", "--scattered", scattered,
-              "--clustered", seeds - scattered, "--judge", keep, "--moves", moves,
+              "--clustered", seeds - scattered, "--judge", seeds, "--moves", moves,
               "--jobs", min(4, os.cpu_count() or 1), ok=(0, 4))  # 4: some placements break a rule, the others are fine
     (out / "place.log").write_text(log)
-    return usable(json.loads((out / "judge.json").read_text()))
+    kept = []
+    for name in usable(json.loads((out / "judge.json").read_text())):
+        placed = {f.GetReference(): f for f in pcbnew.LoadBoard(str(out / name)).Footprints()}
+        if missed := missed_claims(close, placed):
+            print(f"{name} dropped: {'; '.join(missed)}")
+        else:
+            kept.append(name)
+    if not kept:
+        raise SystemExit("no placement keeps the distances of placement.close: give those parts more room or try more seeds")
+    return kept[:keep]
 
 
 def apply(candidate: Path, board_path: Path) -> None:
