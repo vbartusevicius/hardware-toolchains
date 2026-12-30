@@ -175,6 +175,8 @@ class Eda(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, reason):
                 tool.close_claims({"placement": {"close": [row]}}, parts)
 
+        ground = {"part": "R1", "to": "U1", "max": 2, "net": "GND"}
+        self.assertEqual(tool.close_claims({"placement": {"close": [ground]}}, parts)[0]["pads"], {"R1": ["2"], "U1": ["2"]})
         claims = tool.close_claims(plan, parts)
         self.assertEqual(tool.missed_claims(claims, parts), [])
         parts["C1"].SetPosition(pcbnew.VECTOR2I_MM(70, 0))

@@ -13,7 +13,8 @@ What the placer respects, beside courtyards, outline and locked parts, comes fro
 `frame.y_axis: down`):
     keepouts or placement.keepouts   [{x0, y0, x1, y1, side: front|back|both}]   required, may be empty
     placement.close      [{part: C11, to: U3, max: 1.5}]   largest gap on each net they share, except
-                         ground; placements that miss one are dropped
+                         ground; placements that miss one are dropped. `net: GND` names the one net
+                         that counts, also a ground
     placement.sketches   datasheet layouts of converters, in the format of KiCadRoutingTools' fit_template.py
     frame.copper_keepout, frame.slots, frame.domain_regions, frame.isolators, case.legs|pegs|standoffs
 A part stays in the isolation domain it is in now, and isolators stay where they are.
@@ -141,7 +142,7 @@ def close_claims(plan: dict, footprints: dict[str, pcbnew.FOOTPRINT]) -> list[di
         if missing := [r for r in (part, to) if r not in footprints]:
             raise SystemExit(f"placement.close names parts that are not on the board: {', '.join(missing)}")
         nets = {r: {p.GetNetname() for p in footprints[r].Pads()} for r in (part, to)}
-        shared = {n for n in nets[part] & nets[to] if n and not GROUND.match(n)}
+        shared = {n for n in nets[part] & nets[to] if (n == row["net"] if "net" in row else n and not GROUND.match(n))}
         if not shared:
             raise SystemExit(f"placement.close: {part} and {to} share no net")
         pads = {r: sorted({p.GetNumber() for p in footprints[r].Pads() if p.GetNetname() in shared}) for r in (part, to)}
