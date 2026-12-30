@@ -281,8 +281,6 @@ def main() -> None:
                   json.loads(a.parts.read_text()), a.seeds, a.keep, a.moves)
     (a.out / "candidates.json").write_text(json.dumps({"candidates": names}, indent=1) + "\n")
     print(f"{len(names)} candidates of {a.seeds} placements, best first: {', '.join(names)}")
-    if not names:
-        raise SystemExit("no legal placement: give the parts more room")
 
 
 if __name__ == "__main__":
